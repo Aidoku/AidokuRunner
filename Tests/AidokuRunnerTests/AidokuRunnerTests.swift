@@ -16,7 +16,6 @@ struct AidokuRunnerTests {
     }
 
     func module() throws -> (Runtime, Module) {
-        // minimal source that provides the `alloc` function for testing
         guard let url = Bundle.module.url(forResource: "Payload/main", withExtension: "wasm")
         else { throw TestError.missingResource }
         let data = try Data(contentsOf: url)
@@ -26,13 +25,13 @@ struct AidokuRunnerTests {
         return (runtime, module)
     }
 
-    func write(runtime: Runtime, module: Module, string: String) throws -> (Int32, Int32) {
+    func write(runtime: Runtime, string: String, offset: inout UInt32) throws -> (Int32, Int32) {
         let data = Data(string.utf8)
-        let alloc = try module.findFunction(name: "alloc")
-        let ptr: Int32 = try alloc.call(Int32(data.count))
-        let memory = try runtime.memory()
-        try memory.write(data: data, offset: UInt32(ptr))
-        return (ptr, Int32(data.count))
+        try runtime.memory().write(data: data, offset: offset)
+        let pointer = Int32(offset)
+        let length = Int32(data.count)
+        offset += UInt32(data.count)
+        return (pointer, length)
     }
 
     @Test func testLoadSource() async throws {
@@ -58,6 +57,9 @@ struct AidokuRunnerTests {
 extension AidokuRunnerTests {
     @Test func testJavascript() async throws {
         let (runtime, module) = try module()
+
+        try runtime.resizeMemory(numPages: 64)
+        var memoryOffset: UInt32 = 2 * 1024 * 1024
         let store = GlobalStore()
         let library = JavaScript(
             module: module,
@@ -71,7 +73,7 @@ extension AidokuRunnerTests {
 
         // basic js eval
         if true {
-            let (ptr, length) = try write(runtime: runtime, module: module, string: "1+1")
+            let (ptr, length) = try write(runtime: runtime, string: "1+1", offset: &memoryOffset)
             let memory = try runtime.memory()
 
             let rid = library.contextEval(memory: memory, descriptor: ctx, stringPointer: ptr, length: length)
@@ -90,7 +92,7 @@ extension AidokuRunnerTests {
                     resolve("async test");
                 })
             """
-            let (ptr, length) = try write(runtime: runtime, module: module, string: js)
+            let (ptr, length) = try write(runtime: runtime, string: js, offset: &memoryOffset)
             let memory = try runtime.memory()
 
             let rid = library.contextEvalAsync(memory: memory, descriptor: ctx, stringPointer: ptr, length: length)
@@ -143,9 +145,9 @@ extension AidokuRunnerTests {
                   }
                 ]
             """
-            let (htmlPtr, htmlLength) = try write(runtime: runtime, module: module, string: html)
-            let (jsPtr, jsLength) = try write(runtime: runtime, module: module, string: js)
-            let (rulesPtr, rulesLength) = try write(runtime: runtime, module: module, string: ruleList)
+            let (htmlPtr, htmlLength) = try write(runtime: runtime, string: html, offset: &memoryOffset)
+            let (jsPtr, jsLength) = try write(runtime: runtime, string: js, offset: &memoryOffset)
+            let (rulesPtr, rulesLength) = try write(runtime: runtime, string: ruleList, offset: &memoryOffset)
             let memory = try runtime.memory()
 
             #expect(library.webViewLoadHtml(
@@ -189,9 +191,9 @@ extension AidokuRunnerTests {
             let script = "window.userScriptTestResult = 'injected';"
             let js = "window.userScriptTestResult"
 
-            let (htmlPtr, htmlLength) = try write(runtime: runtime, module: module, string: html)
-            let (scriptPtr, scriptLength) = try write(runtime: runtime, module: module, string: script)
-            let (jsPtr, jsLength) = try write(runtime: runtime, module: module, string: js)
+            let (htmlPtr, htmlLength) = try write(runtime: runtime, string: html, offset: &memoryOffset)
+            let (scriptPtr, scriptLength) = try write(runtime: runtime, string: script, offset: &memoryOffset)
+            let (jsPtr, jsLength) = try write(runtime: runtime, string: js, offset: &memoryOffset)
             let memory = try runtime.memory()
 
             #expect(library.webViewAddUserScript(
